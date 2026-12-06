@@ -25,6 +25,7 @@ KW_COLOR = "#569cd6"
 STR_COLOR = "#ce9178"
 NUM_COLOR = "#b5cea8"
 COMMENT_COLOR = "#6a9955"
+BP_COLOR = "#ff4444"  # Цвет для точки останова
 
 KW_LIST = ["DIM", "AS", "INTEGER", "REAL", "STRING", "IF", "THEN",
            "ELSE", "ENDIF", "DO", "LOOP", "WHILE", "UNTIL", "FOR",
@@ -165,6 +166,10 @@ class App(tk.Tk):
         self.editor.tag_configure("current_line", background="#2a2d2e")
         self.editor.bind("<KeyRelease>", self._highlight_syntax)
 
+        # Настройка тега для точки останова в панели ПОЛИЗа
+        self.poliz_view.tag_configure(
+            "bp", foreground=BP_COLOR, font=("Consolas", 12, "bold"))
+
     def _highlight_syntax(self, event=None):
         for tag in ("kw", "str", "num", "comment"):
             self.editor.tag_remove(tag, "1.0", tk.END)
@@ -246,7 +251,18 @@ class App(tk.Tk):
         if not self._compile():
             return
         try:
-            self.interp.run()
+            # Если это первый запуск (pc=0), компилируем заново
+            if self.interp.pc == 0 and not self.interp.finished:
+                pass  # _compile уже сделал это
+
+            # Используем отладчик для выполнения до точки останова
+            result = self.dbg.run_until_breakpoint()
+
+            # Если уперлись в точку останова, выводим сообщение
+            if result == 'breakpoint':
+                self.status.set(
+                    f"Пауза на точке останова: PC={self.interp.pc}")
+
         except InterpreterError as e:
             messagebox.showerror("Ошибка выполнения", str(e))
         self._refresh()
@@ -285,12 +301,31 @@ class App(tk.Tk):
     def _refresh(self):
         if self.interp is None:
             return
+
+        # --- Обновление ПОЛИЗа с отображением точек останова ---
         self.poliz_view.config(state=tk.NORMAL)
         self.poliz_view.delete('1.0', tk.END)
-        self.poliz_view.insert('1.0', disassemble(self.interp.poliz,
-                                                  self.interp.pc))
+
+        bps = self.dbg.breakpoints if self.dbg else set()
+
+        for i, ins in enumerate(self.interp.poliz):
+            mark = '>>' if i == self.interp.pc else '  '
+            bp_mark = '●' if i in bps else ' '
+            args = ' '.join(map(str, ins[1:]))
+
+            # Формат: ">> ● 0000  PUSH_CONST 5"
+            line = f"{mark} {bp_mark} {i:04d}  {ins[0]:<10} {args}\n"
+            self.poliz_view.insert(tk.END, line)
+
+            # Красим кружок в красный цвет
+            if i in bps:
+                start_idx = f"{i+1}.3"
+                end_idx = f"{i+1}.4"
+                self.poliz_view.tag_add("bp", start_idx, end_idx)
+
         self.poliz_view.config(state=tk.DISABLED)
 
+        # --- Обновление переменных ---
         self.vars_view.delete(*self.vars_view.get_children())
         for _, chain in self.interp.symtab.dump():
             for s in chain:
@@ -298,12 +333,13 @@ class App(tk.Tk):
                 self.vars_view.insert('', tk.END,
                                       values=(s.name, s.vtype.value, val))
 
+        # --- Обновление вывода ---
         self.out.config(state=tk.NORMAL)
         self.out.delete('1.0', tk.END)
         self.out.insert('1.0', '\n'.join(self.interp.output))
         self.out.config(state=tk.DISABLED)
 
-        bps = self.dbg.breakpoints if self.dbg else set()
+        # --- Обновление статус-бара ---
         self.status.set(f"PC: {self.interp.pc:03d} | "
                         f"Стек: {self.interp.stack} | "
                         f"Точки останова: {bps}")
