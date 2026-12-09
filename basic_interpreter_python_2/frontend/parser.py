@@ -34,6 +34,7 @@ class Parser:
         self.labels = {}
         self.pending_gotos = []
         self.current_func = None
+        self.line_map = {}          # <-- НОВОЕ: {src_line: first_pc}
 
     # ============================================================
     # 1. УТИЛИТЫ
@@ -65,16 +66,24 @@ class Parser:
     def parse(self):
         self._skip_eol()
         while not self._check(TokenType.EOF):
+            line = self._cur().line
+            pc_start = len(self.poliz)
             if self._check(TokenType.FUNCTION):
                 self._function()
             else:
                 self._statement()
+            self._record_line(line, pc_start)   # <-- НОВОЕ
             self._skip_eol()
         for pc, label in self.pending_gotos:
             if label not in self.labels:
                 raise ParseError(f"неизвестная метка {label!r}", self._cur())
             self.poliz[pc] = (Op.JMP, self.labels[label])
-        return self.poliz, self.symtab
+        return self.poliz, self.symtab, self.line_map   # <-- ИЗМЕНЕНО
+
+    def _record_line(self, line, pc_start):
+        """Запомнить первую инструкцию ПОЛИЗа, сгенерированную на строке."""
+        if pc_start < len(self.poliz):
+            self.line_map.setdefault(line, pc_start)
 
     # ============================================================
     # 3. ФУНКЦИИ

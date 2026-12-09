@@ -15,14 +15,31 @@ class InterpreterError(Exception):
 
 
 class Interpreter:
-    def __init__(self, poliz, symtab):
+    def __init__(self, poliz, symtab, line_map=None):   # <-- НОВЫЙ параметр
         self.poliz = poliz
         self.symtab = symtab
+        self.line_map = line_map or {}
         self.pc = 0
         self.stack = []
         self.call_stack = []
         self.output = []
         self.finished = False
+
+    # ---------- карта pc <-> line ----------
+
+    def line_of_pc(self, pc):
+        """Вернуть номер строки исходника, к которому относится PC."""
+        best_line, best_pc = None, -1
+        for line, start_pc in self.line_map.items():
+            if start_pc <= pc and start_pc > best_pc:
+                best_line, best_pc = line, start_pc
+        return best_line
+
+    def pc_of_line(self, line):
+        """Вернуть PC начала строки исходника (или None)."""
+        return self.line_map.get(line)
+
+    # ---------- стек ----------
 
     def _push(self, v):
         self.stack.append(v)
