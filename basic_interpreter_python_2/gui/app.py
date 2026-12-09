@@ -3,6 +3,8 @@ gui/app.py
 ==========
 Tkinter-интерфейс: редактор, ПОЛИЗ, таблица переменных, вывод,
 пошаговое выполнение, точки останова.
+
+Масштабирование интерфейса: Ctrl + колесо мыши (или Ctrl + Button-4/5 на Linux).
 """
 
 import re
@@ -19,13 +21,20 @@ from core.poliz import disassemble
 BG_COLOR = "#1e1e1e"
 FG_COLOR = "#d4d4d4"
 SEL_BG = "#264f78"
-FONT_MAIN = ("Consolas", 11)
-FONT_UI = ("Segoe UI", 10)
 KW_COLOR = "#569cd6"
 STR_COLOR = "#ce9178"
 NUM_COLOR = "#b5cea8"
 COMMENT_COLOR = "#6a9955"
 BP_COLOR = "#ff4444"  # Цвет для точки останова
+
+# --- Базовые размеры шрифтов (при масштабе 1.0) ---
+BASE_MAIN_SIZE = 14
+BASE_UI_SIZE = 12
+
+# --- Параметры масштабирования ---
+ZOOM_STEP = 0.1
+ZOOM_MIN = 0.5
+ZOOM_MAX = 3.0
 
 KW_LIST = ["DIM", "AS", "INTEGER", "REAL", "STRING", "IF", "THEN",
            "ELSE", "ENDIF", "DO", "LOOP", "WHILE", "UNTIL", "FOR",
@@ -43,9 +52,71 @@ class App(tk.Tk):
 
         self.interp = None
         self.dbg = None
+
+        # --- Состояние масштаба ---
+        self.zoom = 1.0
+        # Виджеты, которым шрифт назначается напрямую (не через ttk.Style)
+        self._zoom_widgets = []  # список (widget, provider)
+
+        # Тема задаётся один раз, чтобы не сбрасывать кастомные настройки
+        ttk.Style(self).theme_use('clam')
+
         self._build_style()
         self._build_ui()
         self._setup_tags()
+
+        # Биндинг подсветки — один раз (не в _setup_tags)
+        self.editor.bind("<KeyRelease>", self._highlight_syntax)
+
+        self._bind_zoom()
+
+    # ============================================================
+    # 0. ШРИФТЫ И МАСШТАБ
+    # ============================================================
+
+    def _font_main(self, bold=False):
+        size = max(6, round(BASE_MAIN_SIZE * self.zoom))
+        return ("Consolas", size, "bold") if bold else ("Consolas", size)
+
+    def _font_ui(self, bold=False):
+        size = max(6, round(BASE_UI_SIZE * self.zoom))
+        return ("Segoe UI", size, "bold") if bold else ("Segoe UI", size)
+
+    def _bind_zoom(self):
+        self.bind_all("<Control-MouseWheel>", self._on_ctrl_wheel)
+        # Linux (X11): колесо приходит как Button-4 / Button-5
+        self.bind_all("<Control-Button-4>",
+                      lambda e: self._apply_zoom(self.zoom + ZOOM_STEP))
+        self.bind_all("<Control-Button-5>",
+                      lambda e: self._apply_zoom(self.zoom - ZOOM_STEP))
+
+    def _on_ctrl_wheel(self, event):
+        if event.delta > 0:
+            self._apply_zoom(self.zoom + ZOOM_STEP)
+        else:
+            self._apply_zoom(self.zoom - ZOOM_STEP)
+        return "break"
+
+    def _apply_zoom(self, new_zoom):
+        new_zoom = max(ZOOM_MIN, min(ZOOM_MAX, new_zoom))
+        if abs(new_zoom - self.zoom) < 1e-3:
+            return
+        self.zoom = new_zoom
+
+        # Пересобрать стили ttk (TLabel, TButton, Treeview, TNotebook.Tab)
+        self._build_style()
+
+        # Обновить шрифты у «ручных» виджетов (tk.Text, tk.Label)
+        for widget, provider in self._zoom_widgets:
+            try:
+                widget.configure(font=provider())
+            except tk.TclError:
+                pass
+
+        # Пересобрать теги подсветки (у них тоже шрифты)
+        self._setup_tags()
+
+        self.status.set(f"Масштаб: {int(round(self.zoom * 100))}%")
 
     # ============================================================
     # 1. СТИЛЬ
@@ -53,22 +124,24 @@ class App(tk.Tk):
 
     def _build_style(self):
         style = ttk.Style(self)
-        style.theme_use('clam')
         style.configure("TFrame", background=BG_COLOR)
         style.configure("TLabel", background=BG_COLOR, foreground=FG_COLOR,
-                        font=FONT_UI)
+                        font=self._font_ui())
         style.configure("TButton", background="#333333", foreground=FG_COLOR,
-                        font=FONT_UI, borderwidth=1)
+                        font=self._font_ui(), borderwidth=1)
         style.map("TButton", background=[('active', '#444444')])
         style.configure("TNotebook", background=BG_COLOR, borderwidth=0)
         style.configure("TNotebook.Tab", background="#2d2d2d",
-                        foreground=FG_COLOR, padding=[10, 5])
+                        foreground=FG_COLOR, padding=[10, 5],
+                        font=self._font_ui())
         style.map("TNotebook.Tab", background=[('selected', '#1e1e1e')],
                   foreground=[('selected', 'white')])
+        rowheight = max(20, round(25 * self.zoom))
         style.configure("Treeview", background="#252526", foreground=FG_COLOR,
-                        fieldbackground="#252526", font=FONT_MAIN, rowheight=25)
+                        fieldbackground="#252526", font=self._font_main(),
+                        rowheight=rowheight)
         style.configure("Treeview.Heading", background="#333333",
-                        foreground="white", font=("Segoe UI", 10, "bold"))
+                        foreground="white", font=self._font_ui(bold=True))
         style.map("Treeview", background=[('selected', SEL_BG)])
 
     # ============================================================
@@ -87,7 +160,7 @@ class App(tk.Tk):
 
         tb = ttk.Frame(left_frame)
         tb.pack(fill=tk.X, pady=(0, 5))
-        btn_cfg = {"width": 12, "padding": 5}
+        btn_cfg = {"width": 13, "padding": 7}
         ttk.Button(tb, text="📂 Загрузить", command=self.load,
                    **btn_cfg).pack(side=tk.LEFT, padx=2)
         ttk.Button(tb, text="💾 Сохранить", command=self.save,
@@ -105,7 +178,8 @@ class App(tk.Tk):
 
         editor_frame = ttk.Frame(left_frame)
         editor_frame.pack(fill=tk.BOTH, expand=True)
-        self.editor = tk.Text(editor_frame, wrap='none', font=FONT_MAIN,
+        self.editor = tk.Text(editor_frame, wrap='none',
+                              font=self._font_main(),
                               bg="#1e1e1e", fg=FG_COLOR,
                               insertbackground="white",
                               selectbackground=SEL_BG, undo=True)
@@ -114,6 +188,7 @@ class App(tk.Tk):
                                  command=self.editor.yview)
         scroll_y.pack(side=tk.RIGHT, fill=tk.Y)
         self.editor.config(yscrollcommand=scroll_y.set)
+        self._zoom_widgets.append((self.editor, self._font_main))
 
         # --- правая панель: вкладки ---
         right_frame = ttk.Frame(paned)
@@ -124,9 +199,11 @@ class App(tk.Tk):
         poliz_tab = ttk.Frame(notebook)
         notebook.add(poliz_tab, text="📜 ПОЛИЗ")
         self.poliz_view = tk.Text(poliz_tab, wrap='none',
-                                  font=("Consolas", 10), bg="#1e1e1e",
+                                  font=self._font_main(),
+                                  bg="#1e1e1e",
                                   fg="#dcdcdc", state=tk.DISABLED)
         self.poliz_view.pack(fill=tk.BOTH, expand=True)
+        self._zoom_widgets.append((self.poliz_view, self._font_main))
 
         vars_tab = ttk.Frame(notebook)
         notebook.add(vars_tab, text="📊 Переменные")
@@ -140,18 +217,22 @@ class App(tk.Tk):
         self.vars_view.column('type', width=100)
         self.vars_view.column('value', width=100)
         self.vars_view.pack(fill=tk.BOTH, expand=True)
+        # Treeview масштабируется через ttk.Style — добавлять в _zoom_widgets не нужно
 
         out_tab = ttk.Frame(notebook)
         notebook.add(out_tab, text="📤 Вывод")
-        self.out = tk.Text(out_tab, wrap='word', font=FONT_MAIN,
+        self.out = tk.Text(out_tab, wrap='word',
+                           font=self._font_main(),
                            bg="#1e1e1e", fg="#dcdcdc", state=tk.DISABLED)
         self.out.pack(fill=tk.BOTH, expand=True)
+        self._zoom_widgets.append((self.out, self._font_main))
 
         self.status = tk.StringVar(value="Готов")
         status_bar = tk.Label(self, textvariable=self.status, bg="#007acc",
-                              fg="white", font=("Segoe UI", 9), anchor="w",
+                              fg="white", font=self._font_ui(), anchor="w",
                               padx=10)
         status_bar.pack(fill=tk.X, side=tk.BOTTOM)
+        self._zoom_widgets.append((status_bar, self._font_ui))
 
     # ============================================================
     # 3. ПОДСВЕТКА СИНТАКСИСА
@@ -159,16 +240,15 @@ class App(tk.Tk):
 
     def _setup_tags(self):
         self.editor.tag_configure("kw", foreground=KW_COLOR,
-                                  font=(FONT_MAIN[0], FONT_MAIN[1], "bold"))
+                                  font=self._font_main(bold=True))
         self.editor.tag_configure("str", foreground=STR_COLOR)
         self.editor.tag_configure("num", foreground=NUM_COLOR)
         self.editor.tag_configure("comment", foreground=COMMENT_COLOR)
         self.editor.tag_configure("current_line", background="#2a2d2e")
-        self.editor.bind("<KeyRelease>", self._highlight_syntax)
 
         # Настройка тега для точки останова в панели ПОЛИЗа
-        self.poliz_view.tag_configure(
-            "bp", foreground=BP_COLOR, font=("Consolas", 12, "bold"))
+        self.poliz_view.tag_configure("bp", foreground=BP_COLOR,
+                                      font=self._font_main(bold=True))
 
     def _highlight_syntax(self, event=None):
         for tag in ("kw", "str", "num", "comment"):
@@ -251,10 +331,6 @@ class App(tk.Tk):
         if not self._compile():
             return
         try:
-            # Если это первый запуск (pc=0), компилируем заново
-            if self.interp.pc == 0 and not self.interp.finished:
-                pass  # _compile уже сделал это
-
             # Используем отладчик для выполнения до точки останова
             result = self.dbg.run_until_breakpoint()
 
