@@ -1,27 +1,27 @@
 <mxfile host="app.diagrams.net">
   <diagram name="Страница-1" id="yx6-jJplNoGYyIfbNhzw">
-    <mxGraphModel dx="2108" dy="1577" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+    <mxGraphModel dx="2008" dy="662" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="eKb1Hq_d5FmqGEg6vJ_0-9" edge="1" parent="1" source="eKb1Hq_d5FmqGEg6vJ_0-2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;defaultLabelBackgroundColor=page;labelPadding=0 4;" target="eKb1Hq_d5FmqGEg6vJ_0-5">
+        <mxCell id="eKb1Hq_d5FmqGEg6vJ_0-9" edge="1" parent="1" source="eKb1Hq_d5FmqGEg6vJ_0-2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;defaultLabelBackgroundColor=page;labelPadding=0 4;fontSize=15;" target="eKb1Hq_d5FmqGEg6vJ_0-5">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="eKb1Hq_d5FmqGEg6vJ_0-10" connectable="0" parent="eKb1Hq_d5FmqGEg6vJ_0-9" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];inheritText=fontColor,fontStyle,textOpacity,labelBorderColor,labelBorderWidth,labelBackgroundColor,defaultLabelBackgroundColor,labelPadding;defaultLabelBackgroundColor=page;labelPadding=0 4;fontFamily=Times New Roman;fontSize=15;" value="Поток токенов" vertex="1">
+        <mxCell id="eKb1Hq_d5FmqGEg6vJ_0-10" connectable="0" parent="eKb1Hq_d5FmqGEg6vJ_0-9" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];inheritText=fontColor,fontStyle,textOpacity,labelBorderColor,labelBorderWidth,labelBackgroundColor,defaultLabelBackgroundColor,labelPadding;defaultLabelBackgroundColor=page;labelPadding=0 4;fontFamily=Times New Roman;fontSize=20;" value="Поток токенов" vertex="1">
           <mxGeometry relative="1" as="geometry">
             <mxPoint as="offset" />
           </mxGeometry>
         </mxCell>
         <mxCell id="eKb1Hq_d5FmqGEg6vJ_0-2" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="&lt;p style=&quot;margin-top: 0pt; margin-bottom: 0pt; margin-left: 0in; direction: ltr; unicode-bidi: embed; word-break: normal;&quot;&gt;&lt;span style=&quot;font-family: &amp;quot;Times New Roman&amp;quot;;&quot;&gt;&lt;font style=&quot;font-size: 24px;&quot;&gt;Исходный&lt;br/&gt;текст&lt;/font&gt;&lt;/span&gt;&lt;/p&gt;" vertex="1">
-          <mxGeometry height="60" width="120" x="-140" y="300" as="geometry" />
+          <mxGeometry height="60" width="120" x="-210" y="300" as="geometry" />
         </mxCell>
         <mxCell id="eKb1Hq_d5FmqGEg6vJ_0-5" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="&lt;p style=&quot;margin-top: 0pt; margin-bottom: 0pt; margin-left: 0in; direction: ltr; unicode-bidi: embed; word-break: normal;&quot;&gt;&lt;font face=&quot;Times New Roman&quot;&gt;&lt;span style=&quot;font-size: 24px;&quot;&gt;Лексер (КА)&lt;/span&gt;&lt;/font&gt;&lt;/p&gt;" vertex="1">
-          <mxGeometry height="60" width="120" x="130" y="300" as="geometry" />
+          <mxGeometry height="60" width="120" x="90" y="300" as="geometry" />
         </mxCell>
         <mxCell id="eKb1Hq_d5FmqGEg6vJ_0-12" edge="1" parent="1" source="eKb1Hq_d5FmqGEg6vJ_0-6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;defaultLabelBackgroundColor=page;labelPadding=0 4;" target="eKb1Hq_d5FmqGEg6vJ_0-7">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="eKb1Hq_d5FmqGEg6vJ_0-13" connectable="0" parent="eKb1Hq_d5FmqGEg6vJ_0-12" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];inheritText=fontColor,fontStyle,textOpacity,labelBorderColor,labelBorderWidth,labelBackgroundColor,defaultLabelBackgroundColor,labelPadding;defaultLabelBackgroundColor=page;labelPadding=0 4;fontFamily=Times New Roman;fontSize=13;" value="&lt;span style=&quot;color: rgb(15, 17, 21); font-size: 18px; text-align: start; white-space: normal; background-color: rgb(255, 255, 255);&quot;&gt;результат&lt;/span&gt;" vertex="1">
+        <mxCell id="eKb1Hq_d5FmqGEg6vJ_0-13" connectable="0" parent="eKb1Hq_d5FmqGEg6vJ_0-12" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];inheritText=fontColor,fontStyle,textOpacity,labelBorderColor,labelBorderWidth,labelBackgroundColor,defaultLabelBackgroundColor,labelPadding;defaultLabelBackgroundColor=page;labelPadding=0 4;fontFamily=Times New Roman;fontSize=20;" value="&lt;span style=&quot;color: rgb(15, 17, 21); font-size: 25px; text-align: start; white-space: normal; background-color: rgb(255, 255, 255);&quot;&gt;результат&lt;/span&gt;" vertex="1">
           <mxGeometry relative="1" x="-0.0476" as="geometry">
             <mxPoint as="offset" />
           </mxGeometry>
@@ -38,7 +38,7 @@
             <mxPoint x="330" y="210" as="targetPoint" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="eKb1Hq_d5FmqGEg6vJ_0-11" connectable="0" parent="eKb1Hq_d5FmqGEg6vJ_0-8" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];inheritText=fontSize,fontColor,fontStyle,textOpacity,labelBorderColor,labelBorderWidth,labelBackgroundColor,defaultLabelBackgroundColor,labelPadding;defaultLabelBackgroundColor=page;labelPadding=0 4;fontFamily=Times New Roman;" value="&lt;span style=&quot;color: rgb(15, 17, 21); font-size: 16px; text-align: start; white-space: normal; background-color: rgb(255, 255, 255);&quot;&gt;ПОЛИЗ&lt;/span&gt;" vertex="1">
+        <mxCell id="eKb1Hq_d5FmqGEg6vJ_0-11" connectable="0" parent="eKb1Hq_d5FmqGEg6vJ_0-8" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];inheritText=fontColor,fontStyle,textOpacity,labelBorderColor,labelBorderWidth,labelBackgroundColor,defaultLabelBackgroundColor,labelPadding;defaultLabelBackgroundColor=page;labelPadding=0 4;fontFamily=Times New Roman;fontSize=20;" value="&lt;span style=&quot;color: rgb(15, 17, 21); font-size: 25px; text-align: start; white-space: normal; background-color: rgb(255, 255, 255);&quot;&gt;ПОЛИЗ&lt;/span&gt;" vertex="1">
           <mxGeometry relative="1" x="-0.025" as="geometry">
             <mxPoint as="offset" />
           </mxGeometry>
