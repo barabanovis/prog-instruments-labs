@@ -1,8 +1,19 @@
 """
 gui/app.py
 ==========
-Tkinter-интерфейс.
+Графический интерфейс интерпретатора на Tkinter.
+
+Возможности:
+  * редактор кода с нумерацией строк (gutter), подсветкой синтаксиса,
+    буфером обмена (Ctrl+C/V/X/A, правая/средняя кнопка мыши);
+  * панели «ПОЛИЗ», «Переменные», «Вывод»;
+  * кнопки Запустить / Продолжить / Шаг / Breakpoint / Сброс / Тема;
+  * масштабирование Ctrl+колесо мыши;
+  * точки останова по клику на gutter;
+  * редактирование значений переменных двойным кликом;
+  * обработка ошибок лексера/парсера/семантики/выполнения с подсветкой строки.
 """
+
 import re
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk, simpledialog
@@ -16,6 +27,12 @@ from backend.debugger import Debugger
 from core.poliz import disassemble, Op
 from core.symbol_table import VarType, Symbol
 
+
+# ============================================================
+# ЦВЕТОВЫЕ ТЕМЫ
+# ============================================================
+# Словарь с наборами цветов для тёмной и светлой тем.
+# Ключи одинаковые, значения — hex-цвета для соответствующих виджетов.
 THEMES = {
     "dark": {
         "name": "dark", "bg": "#1e1e1e", "fg": "#d4d4d4", "sel_bg": "#264f78",
@@ -47,17 +64,23 @@ THEMES = {
     },
 }
 
+# Базовые размеры шрифтов при масштабе 1.0
 BASE_MAIN_SIZE = 14
 BASE_UI_SIZE = 12
+
+# Параметры масштабирования
 ZOOM_STEP = 0.1
 ZOOM_MIN = 0.5
 ZOOM_MAX = 3.0
 
+# Список ключевых слов для подсветки синтаксиса.
+# Включает END (отдельно), чтобы подсвечивать «END FUNCTION»/«END SELECT».
 KW_LIST = ["DIM", "AS", "INTEGER", "REAL", "STRING", "IF", "THEN", "ELSE", "ENDIF",
            "DO", "LOOP", "WHILE", "UNTIL", "FOR", "TO", "STEP", "NEXT", "SELECT",
            "CASE", "ENDSELECT", "GOTO", "RETURN", "FUNCTION", "ENDFUNCTION",
            "PRINT", "INPUT", "CALL", "AND", "OR", "NOT", "END"]
 
+# Служебные префиксы переменных, которые нельзя редактировать в таблице
 SERVICE_PREFIXES = ('__for_limit_', '__for_step_', '__select_')
 
 
@@ -66,33 +89,53 @@ class App(tk.Tk):
         super().__init__()
         self.title("BASIC Interpreter — вариант 3-2-1-A")
         self.geometry("1300x850")
+
+        # Текущая тема
         self.theme_name = "dark"
         self.colors = THEMES[self.theme_name]
+
+        # Ссылки на интерпретатор и отладчик (создаются после компиляции)
         self.interp = None
         self.dbg = None
+
+        # Строка с ошибкой (для подсветки в gutter)
         self.error_line = None
+
+        # Масштаб
         self.zoom = 1.0
         self._zoom_widgets = []
+
+        # Базовый стиль ttk
         ttk.Style(self).theme_use('clam')
+
         self._build_style()
         self._build_ui()
         self._setup_tags()
         self._apply_theme()
+
+        # Привязка событий редактора
         self.editor.bind("<KeyRelease>", self._highlight_syntax)
         self.editor.bind("<KeyRelease>", self._on_editor_key, add="+")
         self.editor.bind("<<Modified>>", self._on_editor_modified)
         self.editor.edit_modified(False)
+
         self._bind_zoom()
 
+    # ============================================================
+    # 0. ШРИФТЫ И МАСШТАБ
+    # ============================================================
     def _font_main(self, bold=False):
+        """Шрифт редактора/вывода с учётом масштаба."""
         size = max(6, round(BASE_MAIN_SIZE * self.zoom))
         return ("Consolas", size, "bold") if bold else ("Consolas", size)
 
     def _font_ui(self, bold=False):
+        """Шрифт интерфейса (кнопки, таблица, статус) с учётом масштаба."""
         size = max(6, round(BASE_UI_SIZE * self.zoom))
         return ("Segoe UI", size, "bold") if bold else ("Segoe UI", size)
 
     def _bind_zoom(self):
+        """Привязка Ctrl+колесо мыши (Windows) и Button-4/5 (Linux)."""
         self.bind_all("<Control-MouseWheel>", self._on_ctrl_wheel)
         self.bind_all("<Control-Button-4>",
                       lambda e: self._apply_zoom(self.zoom + ZOOM_STEP))
@@ -100,6 +143,7 @@ class App(tk.Tk):
                       lambda e: self._apply_zoom(self.zoom - ZOOM_STEP))
 
     def _on_ctrl_wheel(self, event):
+        """Обработчик Ctrl+колесо мыши."""
         if event.delta > 0:
             self._apply_zoom(self.zoom + ZOOM_STEP)
         else:
@@ -107,6 +151,7 @@ class App(tk.Tk):
         return "break"
 
     def _apply_zoom(self, new_zoom):
+        """Применить новый масштаб: перестроить стили, обновить шрифты и gutter."""
         new_zoom = max(ZOOM_MIN, min(ZOOM_MAX, new_zoom))
         if abs(new_zoom - self.zoom) < 1e-3:
             return
@@ -121,7 +166,11 @@ class App(tk.Tk):
         self._redraw_gutter()
         self.status.set(f"Масштаб: {int(round(self.zoom * 100))}%")
 
+    # ============================================================
+    # 1. ТЕМА
+    # ============================================================
     def toggle_theme(self):
+        """Переключить тёмную/светлую тему."""
         self.theme_name = "light" if self.theme_name == "dark" else "dark"
         self.colors = THEMES[self.theme_name]
         self._apply_theme()
@@ -129,6 +178,7 @@ class App(tk.Tk):
             f"Тема: {'светлая' if self.theme_name == 'light' else 'тёмная'}")
 
     def _apply_theme(self):
+        """Применить цвета текущей темы ко всем виджетам."""
         c = self.colors
         self.configure(bg=c["bg"])
         self._build_style()
@@ -148,7 +198,11 @@ class App(tk.Tk):
         self._setup_tags()
         self._redraw_gutter()
 
+    # ============================================================
+    # 2. СТИЛЬ
+    # ============================================================
     def _build_style(self):
+        """Настроить стили ttk для текущей темы и масштаба."""
         c = self.colors
         style = ttk.Style(self)
         style.configure("TFrame", background=c["bg"])
@@ -170,7 +224,17 @@ class App(tk.Tk):
         style.map("Treeview", background=[('selected', c["sel_bg"])])
         style.configure("TSeparator", background=c["bg"])
 
+    # ============================================================
+    # 3. РАЗМЕТКА
+    # ============================================================
     def _build_ui(self):
+        """
+        Создать всё окно:
+          - панель инструментов;
+          - левая часть: редактор с gutter и скроллбаром;
+          - правая часть: Notebook (ПОЛИЗ / Переменные / Вывод);
+          - статус-бар снизу.
+        """
         main_frame = ttk.Frame(self)
         main_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
         paned = ttk.PanedWindow(main_frame, orient=tk.HORIZONTAL)
@@ -178,6 +242,7 @@ class App(tk.Tk):
         left_frame = ttk.Frame(paned)
         paned.add(left_frame, weight=1)
 
+        # --- Панель инструментов ---
         tb = ttk.Frame(left_frame)
         tb.pack(fill=tk.X, pady=(0, 5))
         btn_cfg = {"width": 13, "padding": 7}
@@ -204,6 +269,7 @@ class App(tk.Tk):
         ttk.Button(tb, text="🌓 Тема", command=self.toggle_theme,
                    **btn_cfg).pack(side=tk.LEFT, padx=2)
 
+        # --- Редактор + gutter + скроллбар ---
         editor_frame = ttk.Frame(left_frame)
         editor_frame.pack(fill=tk.BOTH, expand=True)
         self.gutter = tk.Canvas(editor_frame, width=max(
@@ -213,12 +279,14 @@ class App(tk.Tk):
         ), insertbackground=self.colors["insert_bg"], selectbackground=self.colors["sel_bg"], undo=True)
         self.editor.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
+        # Буфер обмена: горячие клавиши и средняя кнопка мыши
         self.editor.bind("<Control-c>", lambda e: self._clipboard_copy())
         self.editor.bind("<Control-v>", lambda e: self._clipboard_paste())
         self.editor.bind("<Control-x>", lambda e: self._clipboard_cut())
         self.editor.bind("<Control-a>", lambda e: self._select_all())
         self.editor.bind("<Button-2>", lambda e: self._clipboard_paste())
 
+        # Контекстное меню по правому клику
         self.editor_menu = tk.Menu(self, tearoff=0)
         self.editor_menu.add_command(
             label="Вырезать", command=self._clipboard_cut)
@@ -236,15 +304,20 @@ class App(tk.Tk):
         scroll_y.pack(side=tk.RIGHT, fill=tk.Y)
         self._scrollbar = scroll_y
         self.editor.config(yscrollcommand=self._on_yscroll)
+
+        # Клик по gutter — поставить/снять точку останова
         self.gutter.bind("<Button-1>", self._on_gutter_click)
+        # Изменение размера окна — перерисовать gutter
         self.editor.bind("<Configure>", lambda e: self._redraw_gutter())
         self._zoom_widgets.append((self.editor, self._font_main))
 
+        # --- Правая часть: Notebook ---
         right_frame = ttk.Frame(paned)
         paned.add(right_frame, weight=1)
         notebook = ttk.Notebook(right_frame)
         notebook.pack(fill=tk.BOTH, expand=True)
 
+        # Вкладка ПОЛИЗ
         poliz_tab = ttk.Frame(notebook)
         notebook.add(poliz_tab, text="📜 ПОЛИЗ")
         self.poliz_view = tk.Text(
@@ -252,6 +325,7 @@ class App(tk.Tk):
         self.poliz_view.pack(fill=tk.BOTH, expand=True)
         self._zoom_widgets.append((self.poliz_view, self._font_main))
 
+        # Вкладка Переменные
         vars_tab = ttk.Frame(notebook)
         notebook.add(vars_tab, text="📊 Переменные")
         self.vars_view = ttk.Treeview(vars_tab, columns=(
@@ -265,6 +339,7 @@ class App(tk.Tk):
         self.vars_view.pack(fill=tk.BOTH, expand=True)
         self.vars_view.bind("<Double-1>", self._on_var_double_click)
 
+        # Вкладка Вывод
         out_tab = ttk.Frame(notebook)
         notebook.add(out_tab, text="📤 Вывод")
         self.out = tk.Text(out_tab, wrap='word',
@@ -272,13 +347,18 @@ class App(tk.Tk):
         self.out.pack(fill=tk.BOTH, expand=True)
         self._zoom_widgets.append((self.out, self._font_main))
 
+        # --- Статус-бар ---
         self.status = tk.StringVar(value="Готов")
         self.status_bar = tk.Label(
             self, textvariable=self.status, font=self._font_ui(), anchor="w", padx=10)
         self.status_bar.pack(fill=tk.X, side=tk.BOTTOM)
         self._zoom_widgets.append((self.status_bar, self._font_ui))
 
+    # ============================================================
+    # 4. ПОДСВЕТКА СИНТАКСИСА
+    # ============================================================
     def _setup_tags(self):
+        """Настроить теги подсветки для редактора и панели ПОЛИЗ."""
         c = self.colors
         self.editor.tag_configure(
             "kw", foreground=c["kw"], font=self._font_main(bold=True))
@@ -292,6 +372,10 @@ class App(tk.Tk):
             "bp", foreground=c["bp"], font=self._font_main(bold=True))
 
     def _highlight_syntax(self, event=None):
+        """
+        Подсветить комментарии, строки, ключевые слова и числа.
+        Вызывается на KeyRelease; в конце перерисовывает gutter.
+        """
         for tag in ("kw", "str", "num", "comment"):
             self.editor.tag_remove(tag, "1.0", tk.END)
         src = self.editor.get("1.0", tk.END)
@@ -319,9 +403,11 @@ class App(tk.Tk):
         self._redraw_gutter()
 
     def _on_editor_key(self, event=None):
+        """Дополнительный обработчик KeyRelease (перерисовать gutter)."""
         self._redraw_gutter()
 
     def _highlight_current_line(self, line_num):
+        """Подсветить строку, соответствующую текущему PC."""
         self.editor.tag_remove("current_line", "1.0", tk.END)
         if line_num:
             start, end = f"{line_num}.0", f"{line_num}.end"
@@ -329,11 +415,13 @@ class App(tk.Tk):
             self.editor.see(start)
 
     def _clear_error_highlight(self):
+        """Снять подсветку строки с ошибкой."""
         self.error_line = None
         self.editor.tag_remove("error_line", "1.0", tk.END)
         self._redraw_gutter()
 
     def _highlight_error_line(self, line_num):
+        """Подсветить строку с ошибкой (если line_num не None)."""
         self.editor.tag_remove("error_line", "1.0", tk.END)
         if not line_num:
             self.error_line = None
@@ -350,7 +438,11 @@ class App(tk.Tk):
             pass
         self._redraw_gutter()
 
+    # ============================================================
+    # 5. GUTTER
+    # ============================================================
     def _line_height(self):
+        """Высота строки в пикселях."""
         info = self.editor.dlineinfo("1.0")
         if info:
             return info[3]
@@ -358,6 +450,14 @@ class App(tk.Tk):
         return self.editor.tk.call("font", "metrics", f, "-linespace")
 
     def _redraw_gutter(self):
+        """
+        Отрисовать gutter:
+          * номера строк;
+          * ● точка останова;
+          * ▶ текущая строка;
+          * ▍ строка с ошибкой.
+        Ширина gutter рассчитывается по числу цифр.
+        """
         self.gutter.delete("all")
         c = self.colors
         line_h = self._line_height()
@@ -393,6 +493,7 @@ class App(tk.Tk):
                 2, y + 4, 6, y + 16, fill=c["err_mark"], outline=c["err_mark"])
 
     def _on_gutter_click(self, event):
+        """Клик по gutter: переключить точку останова на строке."""
         if self.interp is None:
             if not self._compile():
                 return
@@ -407,18 +508,25 @@ class App(tk.Tk):
         self._refresh()
 
     def _on_yscroll(self, first, last):
+        """Обновить скроллбар и gutter при прокрутке."""
         self._scrollbar.set(first, last)
         self._redraw_gutter()
 
     def _on_scroll(self, *args):
+        """Прокрутка редактора (вызывается со скроллбара)."""
         self.editor.yview(*args)
         self._redraw_gutter()
 
     def _on_editor_modified(self, event=None):
+        """Событие <<Modified>>: перерисовать gutter."""
         self._redraw_gutter()
         self.editor.edit_modified(False)
 
+    # ============================================================
+    # 5a. БУФЕР ОБМЕНА
+    # ============================================================
     def _clipboard_copy(self):
+        """Скопировать выделенный текст в буфер."""
         try:
             sel = self.editor.get(tk.SEL_FIRST, tk.SEL_LAST)
         except tk.TclError:
@@ -429,6 +537,7 @@ class App(tk.Tk):
         return "break"
 
     def _clipboard_cut(self):
+        """Вырезать выделенный текст в буфер."""
         try:
             sel = self.editor.get(tk.SEL_FIRST, tk.SEL_LAST)
         except tk.TclError:
@@ -441,6 +550,7 @@ class App(tk.Tk):
         return "break"
 
     def _clipboard_paste(self):
+        """Вставить текст из буфера (заменяя выделение, если оно есть)."""
         try:
             text = self.clipboard_get()
         except tk.TclError:
@@ -456,17 +566,20 @@ class App(tk.Tk):
         return "break"
 
     def _select_all(self):
+        """Выделить весь текст в редакторе."""
         self.editor.tag_add(tk.SEL, "1.0", "end-1c")
         self.editor.mark_set(tk.INSERT, "1.0")
         self.editor.see(tk.INSERT)
         return "break"
 
     def _after_edit(self):
+        """Обновить подсветку и gutter после программного изменения текста."""
         self._highlight_syntax()
         self._redraw_gutter()
         self.editor.edit_modified(False)
 
     def _show_editor_menu(self, event):
+        """Показать контекстное меню по правому клику (Button-3)."""
         if getattr(event, "num", None) == 2:
             return "break"
         try:
@@ -475,7 +588,11 @@ class App(tk.Tk):
             self.editor_menu.grab_release()
         return "break"
 
+    # ============================================================
+    # 6. РЕДАКТИРОВАНИЕ ПЕРЕМЕННЫХ
+    # ============================================================
     def _find_symbol(self, name):
+        """Найти Symbol по имени в таблице символов."""
         if self.interp is None:
             return None
         for _, chain in self.interp.symtab.dump():
@@ -485,6 +602,7 @@ class App(tk.Tk):
         return None
 
     def _is_editable_symbol(self, sym):
+        """Можно ли редактировать значение данного символа."""
         if sym is None or sym.is_function:
             return False
         if sym.name.startswith(SERVICE_PREFIXES):
@@ -492,6 +610,10 @@ class App(tk.Tk):
         return True
 
     def _on_var_double_click(self, event):
+        """
+        Двойной клик по строке таблицы переменных:
+        диалог ввода нового значения с проверкой типа.
+        """
         if self.interp is None:
             if not self._compile():
                 return
@@ -524,6 +646,7 @@ class App(tk.Tk):
         self._refresh()
 
     def _convert_value(self, text, vtype):
+        """Преобразовать строку ввода к типу переменной."""
         text = text.strip()
         if vtype == VarType.INT:
             try:
@@ -538,7 +661,11 @@ class App(tk.Tk):
                     f"Ожидалось вещественное число, получено {text!r}")
         return text
 
+    # ============================================================
+    # 7. ФАЙЛЫ
+    # ============================================================
     def load(self):
+        """Загрузить .bas-файл в редактор."""
         p = filedialog.askopenfilename(
             filetypes=[("BASIC", "*.bas"), ("All", "*.*")])
         if p:
@@ -550,17 +677,28 @@ class App(tk.Tk):
             self._redraw_gutter()
 
     def save(self):
+        """Сохранить текст редактора в .bas-файл."""
         p = filedialog.asksaveasfilename(defaultextension=".bas")
         if p:
             with open(p, 'w', encoding='utf-8') as f:
                 f.write(self.editor.get('1.0', tk.END))
 
+    # ============================================================
+    # 8. ВЫПОЛНЕНИЕ
+    # ============================================================
     def _gui_input(self, prompt):
-        """Функция ввода, вызываемая интерпретатором."""
+        """Функция ввода, вызываемая интерпретатором для INPUT (диалоговое окно)."""
         res = simpledialog.askstring("Ввод данных", prompt, parent=self)
         return res
 
     def _compile(self):
+        """
+        Скомпилировать текст редактора:
+          Lexer -> tokens;
+          Parser -> poliz, symtab, line_map;
+          Interpreter с input_func=self._gui_input;
+          Debugger + перенос старых точек останова.
+        """
         src = self.editor.get('1.0', tk.END)
         self._clear_error_highlight()
         try:
@@ -581,7 +719,6 @@ class App(tk.Tk):
             return None
 
         old_bps = self.dbg.breakpoints if self.dbg else set()
-        # Передаем _gui_input для работы INPUT
         self.interp = Interpreter(
             poliz, symtab, line_map, input_func=self._gui_input)
         self.dbg = Debugger(self.interp)
@@ -592,6 +729,7 @@ class App(tk.Tk):
         return True
 
     def _handle_run_error(self, e: InterpreterError):
+        """Показать ошибку выполнения и подсветить строку."""
         line = getattr(e, 'line', None)
         if line is None and self.interp is not None:
             line = self.interp.line_of_pc(e.pc)
@@ -601,6 +739,7 @@ class App(tk.Tk):
         messagebox.showerror("Ошибка выполнения", str(e))
 
     def run(self):
+        """Скомпилировать и запустить выполнение до точки останова или конца."""
         if not self._compile():
             return
         self.editor.tag_remove("current_line", "1.0", tk.END)
@@ -619,6 +758,7 @@ class App(tk.Tk):
         self._redraw_gutter()
 
     def cont(self):
+        """Продолжить выполнение после паузы."""
         if self.interp is None:
             return self.run()
         if self.interp.finished or self.interp.pc >= len(self.interp.poliz):
@@ -641,6 +781,7 @@ class App(tk.Tk):
         self._redraw_gutter()
 
     def step(self):
+        """Выполнить одну инструкцию (пошаговый режим)."""
         if self.interp is None:
             if not self._compile():
                 return
@@ -658,6 +799,7 @@ class App(tk.Tk):
         self._redraw_gutter()
 
     def toggle_bp(self):
+        """Поставить/снять точку останова на текущей строке."""
         if self.interp is None:
             if not self._compile():
                 return
@@ -669,6 +811,7 @@ class App(tk.Tk):
         self._redraw_gutter()
 
     def reset(self):
+        """Сбросить состояние интерпретатора, панели и подсветку."""
         self.interp = None
         self.dbg = None
         self._clear_error_highlight()
@@ -681,7 +824,17 @@ class App(tk.Tk):
         self._redraw_gutter()
         self.status.set("Сброс")
 
+    # ============================================================
+    # 9. ОБНОВЛЕНИЕ ПАНЕЛЕЙ
+    # ============================================================
     def _refresh(self):
+        """
+        Обновить панели:
+          * ПОЛИЗ (с '>>' текущей инструкцией и '●' брейкпоинтами);
+          * Переменные (имя, тип, значение);
+          * Вывод;
+          * строку статуса.
+        """
         if self.interp is None:
             return
         self.poliz_view.config(state=tk.NORMAL)

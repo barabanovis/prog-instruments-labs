@@ -12,4 +12,5 @@ SELECT CASE n
 	PRINT "four"
     CASE ELSE:
 	PRINT "other"
-END SELECT
+ENDSELECT
+

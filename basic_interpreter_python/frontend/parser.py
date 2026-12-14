@@ -1,7 +1,15 @@
 """
 frontend/parser.py
 ==================
-Рекурсивный спуск + генерация ПОЛИЗа за один проход.
+Синтаксический анализатор (рекурсивный спуск) с одновременной
+генерацией ПОЛИЗа за один проход.
+
+Ключевая идея по функциям:
+  Тела функций НЕ вставляются в общий ПОЛИЗ сразу, а складываются
+  в self.deferred_funcs. В конце parse() они дописываются в самый конец
+  ПОЛИЗа, а все внутренние адреса переходов и line_map сдвигаются
+  на offset. Это даёт "идеальный" ПОЛИЗ (main в начале, функции в конце),
+  работает с рекурсией и множественными RET.
 """
 
 from core.tokens import TokenType
@@ -11,6 +19,8 @@ from frontend.ast_hooks import check_assign_types, SemanticError
 
 
 class ParseError(Exception):
+    """Синтаксическая ошибка с координатами токена."""
+
     def __init__(self, msg, tok):
         super().__init__(f"[Parser] {tok.line}:{tok.col}: {msg} "
                          f"(получено {tok.type.name} {tok.value!r})")
@@ -21,14 +31,15 @@ class Parser:
     def __init__(self, tokens):
         self.tokens = tokens
         self.pos = 0
-        self.poliz = []
-        self.symtab = SymbolTable()
-        self.labels = {}
-        self.pending_gotos = []
-        self.current_func = None
-        self.line_map = {}
-        self.deferred_funcs = []   # [(sym, func_poliz, func_line_map), ...]
+        self.poliz = []              # основной ПОЛИЗ (пока без функций)
+        self.symtab = SymbolTable()  # таблица символов
+        self.labels = {}             # имя метки -> PC
+        self.pending_gotos = []      # [(pc_инструкции_JMP, имя_метки)]
+        self.current_func = None     # имя функции, внутри которой идёт разбор
+        self.line_map = {}           # {номер строки: первый PC}
+        self.deferred_funcs = []     # [(Symbol, func_poliz, func_line_map)]
 
+    # ---------------- утилиты ----------------
     def _cur(self):
         return self.tokens[self.pos]
 
@@ -49,6 +60,10 @@ class Parser:
             self._advance()
 
     def _check_end_keyword(self, end_token_type):
+        """
+        Понимает как слитное написание ENDFUNCTION/ENDSELECT,
+        так и раздельное END FUNCTION / END SELECT.
+        """
         if self._check(end_token_type):
             return True
         if (self._cur().type == TokenType.IDENT
@@ -59,6 +74,7 @@ class Parser:
         return False
 
     def _consume_end_keyword(self, end_token_type):
+        """Съедает ENDKEYWORD или END + KEYWORD."""
         if self._check(end_token_type):
             self._advance()
         elif (self._cur().type == TokenType.IDENT
@@ -66,30 +82,37 @@ class Parser:
             self._advance()
             self._match(end_token_type)
 
+    # ---------------- точка входа ----------------
     def parse(self):
+        """
+        1) Разбирает программу (функции откладываются, операторы пишутся в основной ПОЛИЗ).
+        2) Разрешает pending_gotos по labels.
+        3) Дописывает отложенные функции в конец ПОЛИЗа, сдвигая
+           внутренние JMP/JZ, line_map и устанавливая sym.func_index.
+        4) Возвращает (poliz, symtab, line_map).
+        """
         self._skip_eol()
         while not self._check(TokenType.EOF):
             self._stmt_with_line()
             self._skip_eol()
 
-        # 1. Исправляем метки (GOTO)
+        # 1. Разрешение GOTO
         for pc, label in self.pending_gotos:
             if label not in self.labels:
                 raise ParseError(f"неизвестная метка {label!r}", self._cur())
             self.poliz[pc] = (Op.JMP, self.labels[label])
 
-        # 2. Дописываем отложенные функции в конец ПОЛИЗа
-        #    ВАЖНО: сдвигаем все внутренние переходы JMP/JZ на offset!
+        # 2. Дописываем функции в конец ПОЛИЗа
         for sym, func_poliz, func_line_map in self.deferred_funcs:
             offset = len(self.poliz)
             sym.func_index = offset
 
-            # Сдвигаем адреса переходов внутри функции
+            # ВАЖНО: сдвигаем внутренние переходы функции на offset
             for i, ins in enumerate(func_poliz):
                 if ins[0] in (Op.JMP, Op.JZ) and isinstance(ins[1], int):
                     func_poliz[i] = (ins[0], ins[1] + offset)
 
-            # Сдвигаем карту строк
+            # Сдвигаем карту строк функции
             for line, pc in func_line_map.items():
                 self.line_map[line] = pc + offset
 
@@ -98,10 +121,12 @@ class Parser:
         return self.poliz, self.symtab, self.line_map
 
     def _record_line(self, line, pc_start):
+        """Запомнить первую инструкцию, сгенерированную на строке line."""
         if pc_start < len(self.poliz):
             self.line_map.setdefault(line, pc_start)
 
     def _stmt_with_line(self):
+        """Обёртка вокруг разбора оператора: фиксирует line_map."""
         line = self._cur().line
         pc_start = len(self.poliz)
         if self._check(TokenType.FUNCTION):
@@ -110,7 +135,13 @@ class Parser:
             self._statement()
         self._record_line(line, pc_start)
 
+    # ---------------- функции ----------------
     def _function(self):
+        """
+        Разбор заголовка функции:
+          FUNCTION name ( [param {, param}] ) [AS type]
+        Тело разбирается во временный ПОЛИЗ, а затем кладётся в deferred_funcs.
+        """
         self._match(TokenType.FUNCTION)
         fname = self._match(TokenType.IDENT).value
         self._match(TokenType.LPAREN)
@@ -122,8 +153,8 @@ class Parser:
                 params.append(self._param())
         self._match(TokenType.RPAREN)
 
-        ftype = VarType.INT
-        if self._check(TokenType.AS):
+        ftype = VarType.INT                     # по умолчанию
+        if self._check(TokenType.AS):           # явный возвращаемый тип
             self._advance()
             ftype = self._type()
 
@@ -131,6 +162,7 @@ class Parser:
                      params=params, return_type=ftype)
         self.symtab.add(sym)
 
+        # Переключаемся на отдельный ПОЛИЗ для тела функции
         old_poliz = self.poliz
         old_line_map = self.line_map
         self.poliz = []
@@ -144,11 +176,13 @@ class Parser:
 
         self._consume_end_keyword(TokenType.ENDFUNCTION)
 
+        # Гарантируем RET в конце функции
         if not self.poliz or self.poliz[-1][0] != Op.RET:
             self.poliz.append((Op.RET,))
 
         func_poliz = self.poliz
         func_line_map = self.line_map
+        # Возвращаемся к основному ПОЛИЗу
         self.poliz = old_poliz
         self.line_map = old_line_map
 
@@ -156,13 +190,16 @@ class Parser:
         self.current_func = None
 
     def _param(self):
+        """name AS type"""
         name = self._match(TokenType.IDENT).value
         self._match(TokenType.AS)
         t = self._type()
         self.symtab.add(Symbol(name, t))
         return name, t
 
+    # ---------------- операторы ----------------
     def _statement(self):
+        """Диспетчеризация по типу текущего токена."""
         t = self._cur().type
         dispatch = {
             TokenType.DIM: self._var_decl,
@@ -179,6 +216,7 @@ class Parser:
         if t in dispatch:
             dispatch[t]()
         elif t == TokenType.IDENT:
+            # IDENT ':' -> метка; иначе — присваивание
             if self.tokens[self.pos + 1].type == TokenType.COLON:
                 self._label()
             else:
@@ -187,6 +225,7 @@ class Parser:
             raise ParseError("ожидался оператор", self._cur())
 
     def _type(self):
+        """INTEGER | REAL | STRING"""
         for tok, vt in ((TokenType.INTEGER, VarType.INT),
                         (TokenType.REAL_T, VarType.REAL),
                         (TokenType.STRING_T, VarType.STRING)):
@@ -196,6 +235,7 @@ class Parser:
         raise ParseError("ожидался тип", self._cur())
 
     def _var_decl(self):
+        """DIM name AS type {, name AS type}"""
         self._match(TokenType.DIM)
         while True:
             name = self._match(TokenType.IDENT).value
@@ -206,6 +246,7 @@ class Parser:
             self._advance()
 
     def _assign(self):
+        """name := expr — проверка типов и генерация POP_VAR."""
         name = self._match(TokenType.IDENT).value
         sym = self.symtab.get(name)
         self._match(TokenType.ASSIGN)
@@ -217,6 +258,7 @@ class Parser:
         self.poliz.append((Op.POP_VAR, name))
 
     def _print(self):
+        """PRINT [expr {, expr}]"""
         self._match(TokenType.PRINT)
         if self._check(TokenType.EOL) or self._check(TokenType.EOF):
             self.poliz.append((Op.OUTSTR, ''))
@@ -229,6 +271,7 @@ class Parser:
             self.poliz.append((Op.OUT,))
 
     def _input(self):
+        """INPUT name {, name} — для каждого имени IN + POP_VAR."""
         self._match(TokenType.INPUT)
         while True:
             name = self._match(TokenType.IDENT).value
@@ -240,6 +283,11 @@ class Parser:
             self._advance()
 
     def _if(self):
+        """
+        IF cond THEN ... [ELSE ...] ENDIF
+        Схема:
+          cond; JZ -> else_or_end; then_branch; [JMP -> end]; else_branch; end:
+        """
         self._match(TokenType.IF)
         self._expression()
         jz = len(self.poliz)
@@ -266,6 +314,11 @@ class Parser:
         self._match(TokenType.ENDIF)
 
     def _do(self):
+        """
+        DO ... LOOP [WHILE cond | UNTIL cond]
+        WHILE: тело; cond; JZ -> end; JMP -> start; end:
+        UNTIL: тело; cond; NOT; JZ -> start
+        """
         self._match(TokenType.DO)
         start = len(self.poliz)
         self._skip_eol()
@@ -290,6 +343,11 @@ class Parser:
             self.poliz.append((Op.JMP, start))
 
     def _for(self):
+        """
+        FOR i = a TO b [STEP s] ... NEXT [i]
+        Реализован как while: служебные переменные __for_limit_N, __for_step_N.
+        В начале каждой итерации — FOR_BP (для отладчика).
+        """
         self._match(TokenType.FOR)
         for_line = self._cur().line
         name = self._match(TokenType.IDENT).value
@@ -341,6 +399,14 @@ class Parser:
         self.poliz[exit_jz] = (Op.JZ, len(self.poliz))
 
     def _select(self):
+        """
+        SELECT CASE expr
+          CASE c1[, c2] : ...
+          CASE ELSE : ...
+        ENDSELECT
+        Селектор сохраняется в __select_N.
+        Для каждой ветки — цепочка CMPE + JZ/JMP.
+        """
         self._match(TokenType.SELECT)
         self._match(TokenType.CASE)
         self._expression()
@@ -409,6 +475,7 @@ class Parser:
             self.poliz[j] = (Op.JMP, len(self.poliz))
 
     def _goto(self):
+        """GOTO label — адрес подставляется позже по pending_gotos."""
         self._match(TokenType.GOTO)
         label = self._match(TokenType.IDENT).value
         pc = len(self.poliz)
@@ -416,6 +483,7 @@ class Parser:
         self.pending_gotos.append((pc, label))
 
     def _label(self):
+        """label: — записывает текущий PC в self.labels."""
         name = self._match(TokenType.IDENT).value
         self._match(TokenType.COLON)
         if name in self.labels:
@@ -423,6 +491,7 @@ class Parser:
         self.labels[name] = len(self.poliz)
 
     def _return(self):
+        """RETURN [expr] — если expr есть, вычисляется и кладётся на стек, затем RET."""
         self._match(TokenType.RETURN)
         if not (self._check(TokenType.EOL) or self._check(TokenType.EOF)
                 or self._check_end_keyword(TokenType.ENDFUNCTION)):
@@ -430,6 +499,7 @@ class Parser:
         self.poliz.append((Op.RET,))
 
     def _call(self):
+        """CALL name(arg1, ...) — оператор вызова."""
         self._match(TokenType.CALL)
         name = self._match(TokenType.IDENT).value
         sym = self.symtab.get(name)
@@ -442,9 +512,10 @@ class Parser:
                 self._advance()
                 self._expression()
         self._match(TokenType.RPAREN)
-        # Передаём имя функции (строку), интерпретатор найдёт адрес
+        # В CALL сохраняем имя функции (строку) — интерпретатор найдёт адрес входа
         self.poliz.append((Op.CALL, name, len(sym.params)))
 
+    # ---------------- выражения ----------------
     def _expression(self):
         return self._logic_or()
 
@@ -539,7 +610,7 @@ class Parser:
         if t == TokenType.IDENT:
             name = self._advance().value
             sym = self.symtab.get(name)
-            if self._check(TokenType.LPAREN):
+            if self._check(TokenType.LPAREN):        # вызов функции в выражении
                 self._match(TokenType.LPAREN)
                 argc = 0
                 if not self._check(TokenType.RPAREN):
@@ -550,7 +621,6 @@ class Parser:
                         self._expression()
                         argc += 1
                 self._match(TokenType.RPAREN)
-                # Передаём имя функции (строку)
                 self.poliz.append((Op.CALL, name, argc))
                 return sym.return_type
             self.poliz.append((Op.PUSH_VAR, name))
@@ -563,6 +633,7 @@ class Parser:
         raise ParseError("ожидалось выражение", self._cur())
 
     def _const(self):
+        """Константа в CASE: INT / REAL / STRING."""
         if self._cur().type in (TokenType.INT, TokenType.REAL, TokenType.STRING):
             return self._advance().value
         raise ParseError("ожидалась константа", self._cur())

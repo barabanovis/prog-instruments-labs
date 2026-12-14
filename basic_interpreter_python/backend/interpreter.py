@@ -2,6 +2,12 @@
 backend/interpreter.py
 ======================
 Стековая машина, исполняющая ПОЛИЗ.
+
+Ключевые моменты:
+  * CALL сохраняет старые значения параметров и состояние стека — это нужно
+    для рекурсии (например, fact(n-1)).
+  * RET восстанавливает параметры и стек, кладёт возвращаемое значение.
+  * IN использует self.input_func (GUI передаёт диалоговое окно).
 """
 
 from core.poliz import Op
@@ -9,6 +15,8 @@ from core.symbol_table import VarType
 
 
 class InterpreterError(Exception):
+    """Ошибка выполнения с указанием PC и (если известно) строки исходника."""
+
     def __init__(self, msg, pc, line=None):
         super().__init__(f"[Interpreter] pc={pc}: {msg}")
         self.pc = pc
@@ -21,13 +29,16 @@ class Interpreter:
         self.symtab = symtab
         self.line_map = line_map or {}
         self.pc = 0
-        self.stack = []
+        self.stack = []              # стек данных
+        # стек вызовов: (ret_pc, saved_stack, argc, saved_params)
         self.call_stack = []
-        self.output = []
+        self.output = []             # вывод (для панели «Вывод»)
         self.finished = False
         self.input_func = input_func or input
 
+    # ---------- сопоставление PC и строки исходника ----------
     def line_of_pc(self, pc):
+        """Ближайшая строка, чей start_pc <= pc и максимальный."""
         best_line, best_pc = None, -1
         for line, start_pc in self.line_map.items():
             if start_pc <= pc and start_pc > best_pc:
@@ -49,16 +60,17 @@ class Interpreter:
         return self.stack.pop()
 
     def _coerce(self, v, vtype):
+        """Приведение значения к типу переменной (строгая типизация)."""
         if vtype == VarType.INT:
             return int(v)
         if vtype == VarType.REAL:
             return float(v)
         if vtype == VarType.STRING and not isinstance(v, str):
-            raise self._err(
-                f"ожидалась строка, получено {type(v).__name__}")
+            raise self._err(f"ожидалась строка, получено {type(v).__name__}")
         return v
 
     def step(self):
+        """Выполнить одну инструкцию; вернуть True, если программа завершена."""
         if self.finished or self.pc >= len(self.poliz):
             self.finished = True
             return True
@@ -66,6 +78,7 @@ class Interpreter:
         ins = self.poliz[self.pc]
         op = ins[0]
 
+        # --- стековые операции ---
         if op == Op.PUSH_CONST:
             self._push(ins[1])
             self.pc += 1
@@ -79,10 +92,13 @@ class Interpreter:
             sym.value = self._coerce(v, sym.vtype)
             self.pc += 1
         elif op == Op.SET:
+            # Альтернатива POP_VAR (по заданию); не используется парсером
             v = self._pop()
             sym = self.symtab.get(ins[1])
             sym.value = self._coerce(v, sym.vtype)
             self.pc += 1
+
+        # --- арифметика ---
         elif op == Op.ADD:
             b = self._pop()
             a = self._pop()
@@ -109,6 +125,8 @@ class Interpreter:
             a = self._pop()
             self._push(-a)
             self.pc += 1
+
+        # --- логика ---
         elif op == Op.AND:
             b = self._pop()
             a = self._pop()
@@ -123,6 +141,8 @@ class Interpreter:
             a = self._pop()
             self._push(int(not bool(a)))
             self.pc += 1
+
+        # --- сравнения ---
         elif op == Op.CMPE:
             b = self._pop()
             a = self._pop()
@@ -153,11 +173,15 @@ class Interpreter:
             a = self._pop()
             self._push(int(a != b))
             self.pc += 1
+
+        # --- переходы ---
         elif op == Op.JMP:
             self.pc = ins[1]
         elif op == Op.JZ:
             v = self._pop()
             self.pc = ins[1] if not v else self.pc + 1
+
+        # --- ввод/вывод ---
         elif op == Op.IN:
             prompt = f"INPUT ({ins[1]}): "
             try:
@@ -182,14 +206,17 @@ class Interpreter:
             self.output.append(ins[1])
             self.pc += 1
 
+        # --- вызов функции ---
         elif op == Op.CALL:
             target, argc = ins[1], ins[2]
             func_sym = None
 
             if isinstance(target, str):
+                # Парсер кладёт имя функции; адрес ищем в таблице
                 func_sym = self.symtab.get(target)
                 entry = func_sym.func_index
             else:
+                # На случай, если в ПОЛИЗе окажется прямой адрес
                 entry = target
                 for _, chain in self.symtab.dump():
                     for s in chain:
@@ -200,12 +227,12 @@ class Interpreter:
                         break
 
             if entry is None:
-                raise self._err(
-                    f"не задан адрес входа для функции {target!r}")
+                raise self._err(f"не задан адрес входа для функции {target!r}")
 
+            # Снимаем аргументы со стека в правильном порядке
             args = [self._pop() for _ in range(argc)][::-1]
 
-            # Сохраняем старые значения параметров (для рекурсии)
+            # Сохраняем старые значения параметров (нужно для рекурсии)
             saved_params = {}
             if func_sym:
                 for i, arg_val in enumerate(args):
@@ -215,16 +242,18 @@ class Interpreter:
                         saved_params[param_name] = param_sym.value
                         param_sym.value = arg_val
 
+            # Сохраняем точку возврата и текущий стек
             self.call_stack.append(
                 (self.pc + 1, self.stack.copy(), argc, saved_params))
             self.pc = entry
 
+        # --- возврат из функции ---
         elif op == Op.RET:
             ret_val = self.stack[-1] if self.stack else 0
 
             if self.call_stack:
                 ret_pc, saved_stack, argc, saved_params = self.call_stack.pop()
-                # Восстанавливаем параметры
+                # Восстанавливаем параметры (выход из рекурсии)
                 for pname, pval in saved_params.items():
                     self.symtab.get(pname).value = pval
                 self.stack = saved_stack
@@ -233,6 +262,7 @@ class Interpreter:
             else:
                 self.finished = True
 
+        # --- служебный маркер для отладчика ---
         elif op == Op.FOR_BP:
             self.pc += 1
         else:
@@ -240,6 +270,7 @@ class Interpreter:
         return self.finished
 
     def run(self):
+        """Выполнить программу до конца (без отладчика)."""
         while not self.finished:
             self.step()
         return self.output
