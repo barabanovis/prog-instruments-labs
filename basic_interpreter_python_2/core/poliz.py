@@ -3,9 +3,10 @@ core/poliz.py
 =============
 Коды операций ПОЛИЗа и дизассемблер для GUI.
 """
+from enum import Enum
 
 
-class Op:
+class Op(Enum):
     JMP = 'JMP'
     JZ = 'JZ'
     SET = 'SET'
